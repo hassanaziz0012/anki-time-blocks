@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Schedule
@@ -41,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -76,6 +77,7 @@ import me.hassandev.ankitimeblocks.plan.Engine
 import me.hassandev.ankitimeblocks.plan.Work
 import me.hassandev.ankitimeblocks.system.clock
 import me.hassandev.ankitimeblocks.system.plural
+import me.hassandev.ankitimeblocks.system.timer
 
 @Composable
 fun TodayScreen(
@@ -113,7 +115,7 @@ fun TodayScreen(
                     if (!work.none) Facts(work)
                     Adjust(state, day, engine, run)
                 }
-                if (day != null && day.blocks.isNotEmpty()) Blocks(day) { run { engine.skip(it) } }
+                if (day != null && day.blocks.isNotEmpty()) Blocks(day, state.session?.paused == true) { run { engine.skip(it) } }
                 if (state.history.isNotEmpty()) Week(state.history, engine.dateOf(System.currentTimeMillis()))
                 if (day != null && (day.off || day.open.isNotEmpty())) TextButton(onClick = { run { engine.setDayOff(!day.off) } }, Modifier.align(Alignment.CenterHorizontally).padding(top = 16.dp)) {
                     Text(if (day.off) "Bring today back" else "Take today off")
@@ -145,7 +147,12 @@ private fun Hero(state: AppState, day: Day?, work: Work?, onStart: () -> Unit, o
         AnimatedContent(scene, label = "hero") { now ->
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 when (now) {
-                    Scene.Running -> state.session?.let { Timer(it, onOpenAnki, { run { engine.extend(5) } }, { run { engine.finishBlock() } }) }
+                    Scene.Running -> state.session?.let {
+                        Timer(
+                            it, onOpenAnki, onPause = { run { engine.pause() } }, onResume = { run { engine.resume() } },
+                            onMore = { run { engine.extend(5) } }, onFinish = { run { engine.finishBlock() } },
+                        )
+                    }
                     Scene.Waiting, Scene.Next -> {
                         val block = day?.next ?: return@Column
                         Text(if (now == Scene.Waiting) "Time for Anki" else "Next block", style = MaterialTheme.typography.titleMediumEmphasized)
@@ -206,10 +213,10 @@ private fun BigButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Timer(session: Session, onOpenAnki: () -> Unit, onMore: () -> Unit, onFinish: () -> Unit) {
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(session) { while (true) { now = System.currentTimeMillis(); delay(1000 - now % 1000) } }
-    val left = max(0, ceil((session.end - now) / 1000.0).toInt())
+private fun Timer(session: Session, onOpenAnki: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onMore: () -> Unit, onFinish: () -> Unit) {
+    var clock by remember(session) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(session) { while (!session.paused) { clock = System.currentTimeMillis(); delay(1000 - clock % 1000) } }
+    val now = if (session.paused) session.pausedAt else clock
     val total = (session.end - session.start).toFloat()
     val colors = MaterialTheme.colorScheme
     Box(contentAlignment = Alignment.Center) {
@@ -217,17 +224,20 @@ private fun Timer(session: Session, onOpenAnki: () -> Unit, onMore: () -> Unit, 
             progress = { ((now - session.start) / total).coerceIn(0f, 1f) },
             modifier = Modifier.size(232.dp).semantics { contentDescription = "Time in this block" },
             color = colors.primary, trackColor = colors.surfaceContainerLowest,
+            // The wave lies flat during a pause.
+            amplitude = { if (session.paused) 0f else WavyProgressIndicatorDefaults.indicatorAmplitude(it) },
         )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("%d:%02d".format(left / 60, left % 60), style = MaterialTheme.typography.displayLargeEmphasized)
-            Text("left", style = MaterialTheme.typography.titleMedium)
+            Text(timer(session.secondsLeft(now)), style = MaterialTheme.typography.displayLargeEmphasized)
+            Text(if (session.paused) "paused" else "left", style = MaterialTheme.typography.titleMedium)
         }
     }
-    BigButton("Open AnkiDroid", onOpenAnki)
+    if (session.paused) BigButton("Resume in AnkiDroid") { onResume(); onOpenAnki() } else BigButton("Open AnkiDroid", onOpenAnki)
     Row(Modifier.padding(top = 8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onMore, modifier = Modifier.weight(1f), shapes = ButtonDefaults.shapes()) { Text("5 min more") }
+        FilledTonalButton(if (session.paused) onResume else onPause, modifier = Modifier.weight(1f), shapes = ButtonDefaults.shapes()) { Text(if (session.paused) "Resume" else "Pause") }
         FilledTonalButton(onFinish, modifier = Modifier.weight(1f), shapes = ButtonDefaults.shapes()) { Text("Finish") }
     }
+    TextButton(onMore, colors = ButtonDefaults.textButtonColors(contentColor = colors.onPrimaryContainer)) { Text("5 min more") }
 }
 
 @Composable
@@ -272,17 +282,17 @@ private fun Adjust(state: AppState, day: Day, engine: Engine, run: (suspend () -
 }
 
 @Composable
-private fun Blocks(day: Day, onSkip: (Int) -> Unit) {
+private fun Blocks(day: Day, paused: Boolean, onSkip: (Int) -> Unit) {
     val context = LocalContext.current
     SectionTitle("Blocks")
     Rows(
         day.blocks.map { block ->
             RowSpec(
                 title = context.clock(block.start),
-                text = blockText(block),
+                text = blockText(block, paused),
                 icon = when (block.status) {
                     BlockStatus.Done -> Icons.Filled.CheckCircle
-                    BlockStatus.Running -> Icons.Filled.PlayArrow
+                    BlockStatus.Running -> if (paused) Icons.Filled.Pause else Icons.Filled.PlayArrow
                     BlockStatus.Due, BlockStatus.Nudged -> Icons.Filled.NotificationsActive
                     BlockStatus.Missed, BlockStatus.Skipped -> Icons.Outlined.RemoveCircleOutline
                     BlockStatus.Planned -> Icons.Outlined.Schedule
@@ -295,9 +305,9 @@ private fun Blocks(day: Day, onSkip: (Int) -> Unit) {
     )
 }
 
-private fun blockText(block: Block): String = when (block.status) {
+private fun blockText(block: Block, paused: Boolean): String = when (block.status) {
     BlockStatus.Done -> listOfNotNull("${block.minutes} min", plural(block.cards, "card").takeIf { block.cards > 0 }).joinToString(", ")
-    BlockStatus.Running -> "Running now"
+    BlockStatus.Running -> if (paused) "Paused" else "Running now"
     BlockStatus.Due, BlockStatus.Nudged -> "${block.minutes} min, waiting for you"
     BlockStatus.Missed -> "Missed, moved to later"
     BlockStatus.Skipped -> "Skipped, moved to later"

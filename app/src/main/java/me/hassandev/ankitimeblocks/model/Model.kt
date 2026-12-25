@@ -93,7 +93,14 @@ data class Session(
     val measuredFrom: Long,
     /** When to look for a jump caused by AnkiDroid syncing in reviews from a computer; 0 once looked. */
     val checkAt: Long,
-)
+    /** When the user paused; 0 while the timer runs. Resuming moves the times above along by the length of the pause. */
+    val pausedAt: Long = 0,
+) {
+    val paused get() = pausedAt > 0
+
+    /** Seconds on the timer. It stands still during a pause. */
+    fun secondsLeft(now: Long): Int = ((end - (if (paused) pausedAt else now)).coerceAtLeast(0) + 999).div(1000).toInt()
+}
 
 @Serializable
 data class DayRecord(val date: Long, val minutes: Int = 0, val cards: Int = 0, val blocks: Int = 0)
