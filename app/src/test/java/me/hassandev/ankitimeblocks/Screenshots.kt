@@ -74,6 +74,8 @@ class Screenshots {
     @Test @Config(qualifiers = "+night") fun nextDark() = today("next-dark", state(listOf(done, missed, block(3, 25), block(4, 110), block(5, 200))))
     @Test fun waiting() = today("waiting", state(listOf(done, block(3, -2, status = BlockStatus.Due), block(4, 110)), late = true))
     @Test @Config(qualifiers = "+night") fun runningDark() = today("running-dark", state(listOf(done, block(3, -7, status = BlockStatus.Running), block(4, 110)), session = Session(3, now - 7 * MINUTE, now + 13 * MINUTE, 0, 0, now, 0)))
+    @Test fun paused() = today("paused", state(listOf(done, block(3, -7, status = BlockStatus.Running), block(4, 110)), session = Session(3, now - 7 * MINUTE, now + 13 * MINUTE, 0, 0, now, 0, pausedAt = now - MINUTE)))
+    @Test @Config(qualifiers = "+w320dp", fontScale = 1.5f) fun pausedNarrow() = today("paused-narrow", state(listOf(done, block(3, -7, status = BlockStatus.Running), block(4, 110)), session = Session(3, now - 7 * MINUTE, now + 13 * MINUTE, 0, 0, now, 0, pausedAt = now - MINUTE)))
     @Test fun finished() = today("done", state(listOf(done), Counts(0, 0, 34, 290, 20)))
     @Test fun noAccess() = today("no-access", AppState(setupDone = true, day = Day(today, 20, Pace.Relaxed)), AnkiAccess.NoPermission)
     @Test fun setup() = save("setup") { SetupScreen(1, AnkiAccess.NoPermission, Settings()) {} }

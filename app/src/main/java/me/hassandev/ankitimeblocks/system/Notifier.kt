@@ -21,6 +21,9 @@ import me.hassandev.ankitimeblocks.plan.Work
 
 fun Context.clock(time: Long): String = DateFormat.getTimeFormat(this).format(Date(time))
 
+/** Seconds as "12:05". */
+fun timer(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
+
 fun plural(n: Int, one: String, many: String = one + "s") = "$n ${if (n == 1) one else many}"
 
 /** "76 reviews and 20 new cards" */
@@ -63,25 +66,33 @@ class Notifier(private val context: Context) : Notices {
 
     override fun clearBlock() = manager.cancel(BLOCK)
 
-    /** The countdown. On Android 16 and up it also sits in the status bar while AnkiDroid is open. */
+    /** The countdown, or the time it stopped at. On Android 16 and up it also sits in the status bar while AnkiDroid is open. */
     override fun running(session: Session) {
         manager.cancel(DONE)
         post(
             RUNNING,
-            builder(TIMER, "Anki block", "Review until the timer ends.")
+            (if (session.paused) paused(session) else counting(session))
                 .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
-                .setShowWhen(true)
-                .setWhen(session.end)
-                .setUsesChronometer(true)
-                .setChronometerCountDown(true)
                 .setRequestPromotedOngoing(true)
+                .addAction(0, if (session.paused) "Resume" else "Pause", action(if (session.paused) ActionReceiver.RESUME else ActionReceiver.PAUSE))
                 .addAction(0, "5 min more", action(ActionReceiver.EXTEND))
                 .addAction(0, "Finish", action(ActionReceiver.FINISH)),
         )
     }
+
+    private fun counting(session: Session) = builder(TIMER, "Anki block", "Review until the timer ends.")
+        .setShowWhen(true)
+        .setWhen(session.end)
+        .setUsesChronometer(true)
+        .setChronometerCountDown(true)
+
+    private fun paused(session: Session) =
+        builder(TIMER, "Paused, ${timer(session.secondsLeft(session.pausedAt))} left", "Resume by ${context.clock(session.pausedAt + Engine.PAUSE_LIMIT)} or the block ends.")
+            .setShowWhen(false)
+            .setShortCriticalText("Paused")
 
     override fun clearRunning() = manager.cancel(RUNNING)
 

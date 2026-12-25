@@ -41,7 +41,7 @@ class EngineTest {
         override fun dayPlanned(day: Day, work: Work) { log += "plan" }
         override fun blockDue(block: Block, reminder: Boolean, work: Work?) { log += if (reminder) "nudge" else "due" }
         override fun clearBlock() {}
-        override fun running(session: Session) { log += "running" }
+        override fun running(session: Session) { log += if (session.paused) "paused" else "running" }
         override fun clearRunning() {}
         override fun blockDone(cards: Int?, day: Day, work: Work?) { log += "done $cards" }
     }
@@ -177,6 +177,51 @@ class EngineTest {
         e = engine(); e.restore(); assertEquals(listOf("due"), log)
         e.startBlock(); log.clear()
         e = engine(); e.restore(); assertEquals(listOf("running"), log)
+    }
+
+    @Test fun aPauseStopsTheTimer() = runBlocking {
+        setUp(); runUntil(time(11)); e.startBlock()
+        runUntil(time(11, 5)); review(25); e.pause(); e.pause()
+        assertEquals(15 * 60, e.state.value.session!!.secondsLeft(time(11, 9)))
+        runUntil(time(11, 9)); e.resume(); e.resume()
+        assertEquals(listOf("running", "paused", "running"), log.takeLast(3))
+        assertEquals(time(11, 24), e.state.value.session!!.end)
+        runUntil(time(11, 23)); assertNotNull(e.state.value.session)
+        review(75); runUntil(time(11, 24))
+        assertNull(e.state.value.session)
+        val done = day.blocks.first { it.status == BlockStatus.Done }
+        assertEquals(20, done.minutes); assertEquals(100, done.cards)
+        // The pause doesn't make the user look slower.
+        assertEquals(12.0, e.state.value.settings.speed.perReview, 0.1)
+    }
+
+    @Test fun pausingDuringTheSyncCheckPutsItOff() = runBlocking {
+        setUp(); runUntil(time(11)); e.startBlock()
+        clock += 10_000; e.pause(); runUntil(time(11, 5)); e.resume()
+        review(150); runUntil(time(11, 6))
+        review(80); runUntil(time(11, 25))
+        assertTrue("done 80" in log)
+    }
+
+    @Test fun aPausedBlockCanBeExtendedAndFinished() = runBlocking {
+        setUp(); runUntil(time(11)); e.startBlock()
+        runUntil(time(11, 5)); e.pause()
+        runUntil(time(11, 10)); e.extend(5)
+        assertEquals(20 * 60, e.state.value.session!!.secondsLeft(clock))
+        e.finishBlock()
+        assertEquals(5, day.blocks.first { it.status == BlockStatus.Done }.minutes)
+    }
+
+    @Test fun aForgottenPauseEndsTheBlockAndTheDayGoesOn() = runBlocking {
+        setUp(); runUntil(time(11)); e.startBlock()
+        runUntil(time(11, 5)); review(25); e.pause()
+        e = engine(); log.clear(); e.restore(); assertEquals(listOf("paused"), log)
+        runUntil(time(11, 24)); assertNotNull(e.state.value.session)
+        runUntil(time(11, 25)); assertNull(e.state.value.session)
+        assertTrue("done 25" in log)
+        assertEquals(5, day.blocks.first { it.status == BlockStatus.Done }.minutes)
+        runUntil(day.next!!.start)
+        assertEquals("due", log.last())
     }
 
     @Test fun dayOffAndBackOn() = runBlocking {

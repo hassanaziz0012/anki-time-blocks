@@ -9,6 +9,7 @@ until the timer ends.
 - Plans blocks between the hours you choose, around quiet times, to finish as early as you like
   (Relaxed, Steady or Fast).
 - Missed a block? It reminds you once, then moves the cards into the rest of the day.
+- Pause a block from its notification or the app. After 20 minutes the block ends and the cards left are planned again.
 - Start opens AnkiDroid with a countdown in the notification shade and, on Android 16 and up, the status bar.
 - Updates itself from this repo's releases.
 

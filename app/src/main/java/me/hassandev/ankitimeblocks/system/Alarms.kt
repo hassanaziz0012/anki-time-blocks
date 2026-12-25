@@ -43,6 +43,8 @@ class ActionReceiver : BroadcastReceiver() {
                 SNOOZE -> engine.snooze(15)
                 SKIP -> engine.skip()
                 EXTEND -> engine.extend(5)
+                PAUSE -> engine.pause()
+                RESUME -> engine.resume()
                 FINISH -> engine.finishBlock()
                 OFF -> { Notifier(context).clearDay(); engine.setDayOff(true) }
             }
@@ -53,6 +55,8 @@ class ActionReceiver : BroadcastReceiver() {
         const val SNOOZE = "snooze"
         const val SKIP = "skip"
         const val EXTEND = "extend"
+        const val PAUSE = "pause"
+        const val RESUME = "resume"
         const val FINISH = "finish"
         const val OFF = "off"
     }

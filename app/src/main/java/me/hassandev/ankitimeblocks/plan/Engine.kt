@@ -28,6 +28,7 @@ interface Notices {
     fun dayPlanned(day: Day, work: Work)
     fun blockDue(block: Block, reminder: Boolean, work: Work?)
     fun clearBlock()
+    /** The timer started, changed, or was paused or resumed. */
     fun running(session: Session)
     fun clearRunning()
     fun blockDone(cards: Int?, day: Day, work: Work?)
@@ -142,7 +143,30 @@ class Engine(
 
     suspend fun extend(minutes: Int) = change { s ->
         val old = s.session ?: return@change s
-        val session = old.copy(end = max(old.end, now()) + minutes * MINUTE)
+        val session = old.copy(end = (if (old.paused) old.end else max(old.end, now())) + minutes * MINUTE)
+        notices.running(session)
+        s.copy(session = session)
+    }
+
+    /** Stops the timer until [resume], for at most [PAUSE_LIMIT]. */
+    suspend fun pause() = change { s ->
+        val old = s.session ?: return@change s
+        val t = now()
+        if (old.paused) return@change s
+        // Time ran out just before the tap.
+        if (t >= old.end) return@change advance(s)
+        val session = old.copy(pausedAt = t)
+        notices.running(session)
+        s.copy(session = session)
+    }
+
+    suspend fun resume() = change { s ->
+        val old = s.session?.takeIf { it.paused } ?: return@change s
+        val away = max(0, now() - old.pausedAt)
+        val session = old.copy(
+            start = old.start + away, end = old.end + away, measuredFrom = old.measuredFrom + away,
+            checkAt = if (old.checkAt > 0) old.checkAt + away else 0, pausedAt = 0,
+        )
         notices.running(session)
         s.copy(session = session)
     }
@@ -177,7 +201,10 @@ class Engine(
         val t = now()
 
         s.session?.let { session ->
-            if (t >= session.end) s = endSession(s, tell = true)
+            if (session.paused) {
+                // A forgotten pause would hold up the rest of the day.
+                if (t >= session.pausedAt + PAUSE_LIMIT) s = endSession(s, tell = true)
+            } else if (t >= session.end) s = endSession(s, tell = true)
             else if (session.checkAt in 1..t) s = s.copy(session = checkForSync(session))
         }
         if (s.session != null) return s
@@ -224,7 +251,7 @@ class Engine(
 
     private suspend fun endSession(s: AppState, tell: Boolean): AppState {
         val session = s.session!!
-        val t = min(now(), session.end)
+        val t = if (session.paused) session.pausedAt else min(now(), session.end)
         val counts = anki.counts()
         val cards = if (counts != null && session.doneBefore != null) max(0, counts.doneToday - session.doneBefore) else null
         val minutes = ((t - session.start) / MINUTE.toDouble())
@@ -317,7 +344,9 @@ class Engine(
         if (!s.setupDone) return null
         val times = mutableListOf<Long>()
         val session = s.session
-        if (session != null) {
+        if (session != null && session.paused) {
+            times += session.pausedAt + PAUSE_LIMIT
+        } else if (session != null) {
             times += session.end
             if (session.checkAt > 0) times += session.checkAt
         } else {
@@ -337,6 +366,8 @@ class Engine(
     companion object {
         const val NUDGE_AFTER = 10 * MINUTE
         const val MISS_AFTER = 20 * MINUTE
+        /** A block paused for this long ends, and its remaining cards are planned again. */
+        const val PAUSE_LIMIT = 20 * MINUTE
         const val PLAN_BEFORE = 15 * MINUTE
         private const val SYNC_CHECK = 45_000L
         /** More cards than anyone answers in [SYNC_CHECK]: they came from a sync. */
