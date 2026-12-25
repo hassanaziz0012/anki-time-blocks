@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -118,6 +119,17 @@ fun SetupScreen(visits: Int, ankiAccess: AnkiAccess, start: Settings, onDone: ((
                         else RowSpec("Install updates", "Optional. Lets the app keep itself up to date.", Icons.Outlined.SystemUpdate, trailing = { Go() }) { context.askToInstallUpdates() },
                     ),
                 )
+                if (access == AnkiAccess.Ready) {
+                    SectionTitle("Do you also review on a computer?")
+                    Rows(
+                        listOf(
+                            RowSpec(
+                                "Turn on automatic sync in AnkiDroid", "It's in AnkiDroid's settings, under Sync. Starting a block then brings in what you did on the computer.",
+                                Icons.Outlined.Sync, trailing = { Go() },
+                            ) { AnkiDroid(context).openIntent(sync = false)?.let(context::startActivity) },
+                        ),
+                    )
+                }
                 SectionTitle("Every day")
                 Rows(
                     listOf(

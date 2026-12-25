@@ -77,6 +77,7 @@ class Screenshots {
     @Test fun finished() = today("done", state(listOf(done), Counts(0, 0, 34, 290, 20)))
     @Test fun noAccess() = today("no-access", AppState(setupDone = true, day = Day(today, 20, Pace.Relaxed)), AnkiAccess.NoPermission)
     @Test fun setup() = save("setup") { SetupScreen(1, AnkiAccess.NoPermission, Settings()) {} }
+    @Test fun setupReady() = save("setup-ready") { SetupScreen(1, AnkiAccess.Ready, Settings()) {} }
     @Test fun settings() = save("settings") { SettingsScreen(1, Settings(quiet = listOf(Quiet(780, 840))), UpdateState.Downloading("0.2.0", 0.4f), "0.1.0", false, {}, {}, {}) }
     @Test @Config(qualifiers = "+w320dp", fontScale = 1.5f) fun narrowLargeText() = today("next-narrow", state(listOf(done, block(3, 25))))
 }
