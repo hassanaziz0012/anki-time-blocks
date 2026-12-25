@@ -16,8 +16,8 @@ android {
         applicationId = "me.hassandev.ankitimeblocks"
         minSdk = 33
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.1.1"
+        versionCode = 4
+        versionName = "0.1.2"
     }
 
     // Release key comes from keystore.properties (gitignored; storeFile is absolute or relative to the repo);

@@ -2,6 +2,10 @@
 
 What changed in each release. The app installs new ones by itself.
 
+## 0.1.2 (2026-12-25)
+
+- Pause and resume a running block, from its notification or the app. A block paused for 20 minutes ends, and its remaining cards are planned again.
+
 ## 0.1.1 (2026-12-25)
 
 - Setup explains how to count reviews done on a computer.
