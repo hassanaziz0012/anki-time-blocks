@@ -62,14 +62,14 @@ class AnkiDroid(private val context: Context) : AnkiSource {
     private fun find(search: String): Int =
         context.contentResolver.query(uri("cards"), arrayOf("_id"), search, null, null)!!.use { it.count }
 
-    /** Opens AnkiDroid where it was left. */
-    fun openIntent(): Intent? = context.packageManager.getLaunchIntentForPackage(PACKAGE)
-
     /**
-     * Makes AnkiDroid sync with AnkiWeb. It opens for a moment and closes itself again. It ignores
-     * the request within two minutes of the last sync.
+     * Opens AnkiDroid. With [sync] it starts over at the deck list, because that is when it syncs with
+     * AnkiWeb: if automatic sync is on in its settings and the last sync was over ten minutes ago.
+     * (Its DO_SYNC intent is no use: 2.25.3 cancels the sync at once, then skips the automatic one.)
      */
-    fun syncIntent(): Intent = Intent("com.ichi2.anki.DO_SYNC").setPackage(PACKAGE)
+    fun openIntent(sync: Boolean): Intent? = context.packageManager.getLaunchIntentForPackage(PACKAGE)?.apply {
+        if (sync) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    }
 
     private fun uri(path: String) = Uri.parse("content://$AUTHORITY/$path")
 

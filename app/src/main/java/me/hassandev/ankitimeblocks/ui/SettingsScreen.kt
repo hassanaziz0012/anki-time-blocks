@@ -134,7 +134,7 @@ fun SettingsScreen(
                 SectionTitle("AnkiDroid")
                 Rows(
                     listOf(
-                        RowSpec("Sync when a block starts", "Counts reviews you did on a computer. AnkiDroid opens for a moment to do it.", checked = settings.syncFirst) { onEdit { it.copy(syncFirst = !it.syncFirst) } },
+                        RowSpec("Sync when a block starts", "Brings in reviews you did on a computer. Needs automatic sync to be on in AnkiDroid's settings.", checked = settings.syncFirst) { onEdit { it.copy(syncFirst = !it.syncFirst) } },
                     ),
                 )
 

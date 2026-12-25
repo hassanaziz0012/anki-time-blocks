@@ -19,9 +19,10 @@ Android 13 or newer and AnkiDroid. Later versions install themselves.
 
 ## Reviews done on a computer
 
-AnkiWeb has no public API, so the app sees what AnkiDroid sees. Starting a block makes AnkiDroid sync
-first, which brings in reviews from a computer (once the computer has synced too). The sync button on the
-Today screen does the same at any time.
+AnkiWeb has no public API, so the app sees what AnkiDroid sees. Starting a block opens
+AnkiDroid at its deck list, where it syncs by itself if **Automatic synchronization** is on in its
+settings and the last sync was over ten minutes ago. That brings in reviews from a computer, once the
+computer has synced too. The sync button on the Today screen does the same at any time.
 
 ## Build
 

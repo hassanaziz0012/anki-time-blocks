@@ -66,6 +66,14 @@ class Engine(
     /** From an alarm, or after the phone restarts or changes its clock. */
     suspend fun tick() = change { advance(it) }
 
+    /** After a restart or an app update, which clear notifications: puts back the ones still in force. */
+    suspend fun restore() = change { s ->
+        val up = advance(s)
+        up.session?.let { notices.running(it) }
+        if (up.session == null && up == s) up.day?.open?.firstOrNull { it.status.waiting }?.let { notices.blockDue(it, it.status == BlockStatus.Nudged, work(up, up.day)) }
+        up
+    }
+
     /** The app came to the front or AnkiDroid may have changed: recount, and plan today if nobody has. */
     suspend fun refresh() = change { s ->
         if (!s.setupDone) return@change s

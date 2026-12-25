@@ -25,10 +25,11 @@ class Alarms(private val context: Context) {
 /** The alarm, and the moments Android has thrown it away: restart, clock change, app update. */
 class TickReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val updated = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+        val action = intent.action
         work(context) {
-            if (updated) context.app.updater.onUpdated()
-            context.app.engine.tick()
+            if (action == Intent.ACTION_MY_PACKAGE_REPLACED) context.app.updater.onUpdated()
+            if (action == Intent.ACTION_MY_PACKAGE_REPLACED || action == Intent.ACTION_BOOT_COMPLETED) context.app.engine.restore()
+            else context.app.engine.tick()
         }
     }
 }

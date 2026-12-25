@@ -172,6 +172,13 @@ class EngineTest {
         assertTrue(day.open.none { it.start < clock })
     }
 
+    @Test fun anUpdatePutsNotificationsBack() = runBlocking {
+        setUp(); runUntil(time(11, 5)); log.clear()
+        e = engine(); e.restore(); assertEquals(listOf("due"), log)
+        e.startBlock(); log.clear()
+        e = engine(); e.restore(); assertEquals(listOf("running"), log)
+    }
+
     @Test fun dayOffAndBackOn() = runBlocking {
         setUp(); e.setDayOff(true)
         assertTrue(day.open.isEmpty())

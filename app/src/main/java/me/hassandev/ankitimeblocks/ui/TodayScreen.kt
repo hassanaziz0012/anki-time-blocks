@@ -96,7 +96,7 @@ fun TodayScreen(
             TopAppBar(
                 title = { Text("Today") },
                 actions = {
-                    IconButton(onClick = onSync) { Icon(Icons.Outlined.Sync, "Sync AnkiDroid") }
+                    IconButton(onClick = onSync) { Icon(Icons.Outlined.Sync, "Open AnkiDroid to sync") }
                     IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
                 },
             )
