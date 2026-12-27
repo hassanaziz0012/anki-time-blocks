@@ -58,15 +58,28 @@ class PlannerTest {
             val quiet = List(random.nextInt(4)) { val a = random.nextInt(1500) * MINUTE; Span(a, a + random.nextInt(180) * MINUTE) }
             val len = if (random.nextBoolean()) 10 else 20
             val count = random.nextInt(30)
-            val s = Planner.spread(count, len, from, finish, end, quiet)
+            val anchor = if (random.nextInt(3) > 0) null else { val a = from + random.nextInt(300) * MINUTE; Span(a, a + 25 * MINUTE) }
+            val weight: ((Long) -> Double)? = if (random.nextBoolean()) null else { t -> 0.3 + (t / hour * 7 % 10) / 4.0 }
+            val s = Planner.spread(count, len, from, finish, end, quiet, anchor, weight)
             assertEquals(count * len, s.starts.size * len + s.leftover)
-            s.starts.zipWithNext { a, b -> assertTrue("$a $b", b - a >= len * MINUTE) }
+            s.starts.zipWithNext { a, b -> assertTrue("$a $b", b - a >= len * MINUTE + Planner.GAP) }
+            if (anchor != null) assertTrue(s.starts.all { it >= anchor.end + Planner.GAP })
             for (a in s.starts) {
                 val b = a + len * MINUTE
                 assertTrue(a >= from && b <= end)
                 assertTrue(quiet.none { it.start < b && it.end > a && it.length > 0 })
             }
         }
+    }
+
+    @Test fun anAnchorIsSpacedAsTheFirst() {
+        val s = Planner.spread(3, 20, 0, 12 * hour, 12 * hour, emptyList(), anchor = Span(0, 10 * MINUTE))
+        assertEquals(listOf(3 * hour, 6 * hour, 9 * hour), s.starts)
+    }
+
+    @Test fun oneBlockGoesToTheBestTime() {
+        val s = Planner.spread(1, 20, 0, 12 * hour, 12 * hour, emptyList()) { if (it >= 8 * hour) 2.0 else 1.0 }
+        assertTrue(s.starts.single() >= 7 * hour + 50 * MINUTE)
     }
 
     @Test fun learnsSlowlyAndIgnoresOddBlocks() {

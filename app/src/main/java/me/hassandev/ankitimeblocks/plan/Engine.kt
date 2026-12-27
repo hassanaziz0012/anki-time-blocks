@@ -15,11 +15,16 @@ import me.hassandev.ankitimeblocks.anki.AnkiSource
 import me.hassandev.ankitimeblocks.anki.Counts
 import me.hassandev.ankitimeblocks.model.AppState
 import me.hassandev.ankitimeblocks.model.Block
+import me.hassandev.ankitimeblocks.model.BlockLength
+import me.hassandev.ankitimeblocks.model.BlockResult
 import me.hassandev.ankitimeblocks.model.BlockStatus
 import me.hassandev.ankitimeblocks.model.Day
 import me.hassandev.ankitimeblocks.model.DayRecord
 import me.hassandev.ankitimeblocks.model.MINUTE
+import me.hassandev.ankitimeblocks.model.Offer
+import me.hassandev.ankitimeblocks.model.OfferKind
 import me.hassandev.ankitimeblocks.model.Pace
+import me.hassandev.ankitimeblocks.model.Sample
 import me.hassandev.ankitimeblocks.model.Session
 import me.hassandev.ankitimeblocks.model.Settings
 
@@ -31,6 +36,9 @@ interface Notices {
     /** The timer started, changed, or was paused or resumed. */
     fun running(session: Session)
     fun clearRunning()
+    /** A change to the running block to accept or ignore. */
+    fun offer(offer: Offer)
+    fun clearOffer()
     fun blockDone(cards: Int?, day: Day, work: Work?)
 }
 
@@ -93,7 +101,7 @@ class Engine(
     suspend fun updateSettings(edit: (Settings) -> Settings) = change { s ->
         val new = edit(s.settings)
         val old = s.settings
-        val moved = new.dayStart != old.dayStart || new.dayEnd != old.dayEnd || new.quiet != old.quiet || new.length != old.length || new.pace != old.pace
+        val moved = new.dayStart != old.dayStart || new.dayEnd != old.dayEnd || new.quiet != old.quiet || new.length != old.length || new.pace != old.pace || new.adapt != old.adapt
         val day = s.day?.let {
             it.copy(
                 newTarget = if (new.newPerDay != old.newPerDay) new.newPerDay else it.newTarget,
@@ -128,10 +136,13 @@ class Engine(
             val counts = anki.counts()
             val block = day.next?.copy(start = t, status = BlockStatus.Running)
                 ?: Block(newId(day), t, s.settings.length.minutes ?: 10, BlockStatus.Running)
+            val work = counts?.let { Planner.work(it, day.newTarget, s.settings.speed) }?.takeIf { !it.none }
             val session = Session(
                 blockId = block.id, start = t, end = t + block.minutes * MINUTE,
                 doneBefore = counts?.doneToday, introducedBefore = counts?.introducedToday ?: 0,
                 measuredFrom = t, checkAt = t + SYNC_CHECK,
+                target = work?.let { (block.minutes * (it.reviews + it.new) / it.minutes).roundToInt() } ?: 0,
+                sampleAt = if (counts == null) 0 else t + MINUTE,
             )
             notices.clearBlock()
             notices.running(session)
@@ -141,11 +152,23 @@ class Engine(
         return started
     }
 
-    suspend fun extend(minutes: Int) = change { s ->
-        val old = s.session ?: return@change s
-        val session = old.copy(end = (if (old.paused) old.end else max(old.end, now())) + minutes * MINUTE)
-        notices.running(session)
-        s.copy(session = session)
+    suspend fun extend(minutes: Int) = change { s -> s.session?.let { s.copy(session = longer(it, minutes, moreCards = true)) } ?: s }
+
+    /** Does what the offer on the running block says. */
+    suspend fun acceptOffer() = change { s ->
+        val session = s.session ?: return@change s
+        val offer = session.offer ?: return@change s
+        when {
+            offer.kind == OfferKind.More -> s.copy(session = longer(session, offer.minutes, moreCards = false))
+            else -> endSession(s, tell = false)
+        }
+    }
+
+    private fun longer(old: Session, minutes: Int, moreCards: Boolean): Session {
+        val end = (if (old.paused) old.end else max(old.end, now())) + minutes * MINUTE
+        val target = if (moreCards) (old.target * (end - old.start) / (old.end - old.start).toDouble()).roundToInt() else old.target
+        notices.clearOffer()
+        return old.copy(end = end, target = target, offer = null).also(notices::running)
     }
 
     /** Stops the timer until [resume], for at most [PAUSE_LIMIT]. */
@@ -166,6 +189,7 @@ class Engine(
         val session = old.copy(
             start = old.start + away, end = old.end + away, measuredFrom = old.measuredFrom + away,
             checkAt = if (old.checkAt > 0) old.checkAt + away else 0, pausedAt = 0,
+            sampleAt = if (old.sampleAt > 0) old.sampleAt + away else 0,
         )
         notices.running(session)
         s.copy(session = session)
@@ -190,7 +214,9 @@ class Engine(
         val day = s.day ?: return@change s
         val block = day.open.firstOrNull { if (id != null) it.id == id else it.status.waiting } ?: return@change s
         if (block.status.waiting) notices.clearBlock()
-        replan(s.copy(day = day.with(block.copy(status = BlockStatus.Skipped))), spreadAgain = true)
+        val next = s.copy(day = day.with(block.copy(status = BlockStatus.Skipped)))
+        // Dropping one ahead of time is planning, not a habit.
+        replan(if (block.status.waiting) next.logged(result(day, block, BlockStatus.Skipped)) else next, spreadAgain = true)
     }
 
     // ---- The clock ----
@@ -206,6 +232,7 @@ class Engine(
                 if (t >= session.pausedAt + PAUSE_LIMIT) s = endSession(s, tell = true)
             } else if (t >= session.end) s = endSession(s, tell = true)
             else if (session.checkAt in 1..t) s = s.copy(session = checkForSync(session))
+            else if (session.sampleAt in 1..t) s = s.copy(session = sample(s, session))
         }
         if (s.session != null) return s
 
@@ -225,7 +252,8 @@ class Engine(
         if (late.isNotEmpty()) {
             notices.clearBlock()
             val missed = day.copy(blocks = day.blocks.map { if (it in late) it.copy(status = BlockStatus.Missed) else it })
-            s = if (day.date == today) replan(s.copy(day = missed), spreadAgain = true) else s.copy(day = missed)
+            s = late.fold(s.copy(day = missed)) { a, block -> a.logged(result(day, block, BlockStatus.Missed)) }
+            if (day.date == today) s = replan(s, spreadAgain = true)
         }
         val due = s.day!!.open.firstOrNull { t >= it.start }
         if (due != null) {
@@ -246,7 +274,36 @@ class Engine(
         val counts = anki.counts()
         val before = session.doneBefore
         if (counts == null || (before != null && counts.doneToday - before <= SYNC_JUMP)) return session.copy(checkAt = 0)
-        return session.copy(doneBefore = counts.doneToday, introducedBefore = counts.introducedToday, measuredFrom = now(), checkAt = 0)
+        return session.copy(doneBefore = counts.doneToday, introducedBefore = counts.introducedToday, measuredFrom = now(), checkAt = 0, sampleAt = now() + MINUTE, samples = emptyList())
+    }
+
+    /** Looks at how the running block is going, and offers a change if it isn't going as planned. */
+    private suspend fun sample(s: AppState, old: Session): Session {
+        val t = now()
+        val counts = anki.counts()
+        val before = old.doneBefore
+        if (counts == null || before == null) return old.copy(sampleAt = t + MINUTE)
+        val sample = measure(s, old, counts, t)
+        val last = old.samples.lastOrNull()
+        val session = old.copy(
+            sampleAt = t + MINUTE, samples = old.samples + sample,
+            jumped = old.jumped || jumped(last, sample),
+        )
+        if (!s.settings.adapt || session.offer != null) return session
+        val offer = Habits.offer(session, t, s.day?.let { Planner.work(counts, it.newTarget, s.settings.speed) })?.takeIf { it.kind !in session.offered } ?: return session
+        notices.offer(offer)
+        return session.copy(offer = offer, offered = session.offered + offer.kind)
+    }
+
+    private fun measure(s: AppState, session: Session, counts: Counts, t: Long): Sample {
+        val cards = max(0, counts.doneToday - (session.doneBefore ?: counts.doneToday))
+        val new = (counts.introducedToday - session.introducedBefore).coerceIn(0, cards)
+        return Sample(((t - session.measuredFrom) / 1000).toInt(), cards, (cards - new) * s.settings.speed.perReview + new * s.settings.speed.perNew)
+    }
+
+    private fun jumped(last: Sample?, next: Sample): Boolean {
+        val minutes = max(1.0, (next.at - (last?.at ?: 0)) / 60.0)
+        return next.cards - (last?.cards ?: 0) > MOST_PER_MINUTE * minutes
     }
 
     private suspend fun endSession(s: AppState, tell: Boolean): AppState {
@@ -255,6 +312,10 @@ class Engine(
         val counts = anki.counts()
         val cards = if (counts != null && session.doneBefore != null) max(0, counts.doneToday - session.doneBefore) else null
         val minutes = ((t - session.start) / MINUTE.toDouble())
+        val end = counts?.takeIf { cards != null }?.let { measure(s, session, it, t) }
+        val steady = end != null && !session.jumped && !jumped(session.samples.lastOrNull(), end)
+        // A block cut short because its cards were done says nothing about how long the user can go on.
+        val enough = session.offered.any { it == OfferKind.Target || it == OfferKind.Everything }
         var settings = s.settings
         if (cards != null && settings.learnSpeed) {
             val new = (counts!!.introducedToday - session.introducedBefore).coerceIn(0, cards)
@@ -263,17 +324,23 @@ class Engine(
         val day = s.day!!
         val block = day.blocks.first { it.id == session.blockId }
         val done = block.copy(status = BlockStatus.Done, minutes = max(1, minutes.roundToInt()), cards = cards ?: 0)
+        val result = result(day, block, BlockStatus.Done).copy(
+            spent = done.minutes,
+            pace = if (end != null && steady && end.at >= 3 * 60) (end.work / end.at).coerceIn(0.5, 1.5) else 1.0,
+            fade = if (end != null && steady && !enough) Habits.fade(session.samples.filter { it.at < end.at } + end) else null,
+        )
         val old = s.history.firstOrNull { it.date == day.date } ?: DayRecord(day.date)
         val record = old.copy(minutes = old.minutes + done.minutes, cards = old.cards + done.cards, blocks = old.blocks + 1)
         val next = replan(
             s.copy(
                 settings = settings, session = null, day = day.with(done).counted(counts, now()),
                 history = (s.history.filter { it.date != day.date } + record).sortedBy { it.date }.takeLast(KEEP_DAYS),
-            ),
+            ).logged(result),
             // Blocks that the running one caught up with need a new time.
             spreadAgain = day.open.any { it.start < now() + Planner.GAP },
-            recount = false,
+            recount = false, adapt = settings.adapt,
         )
+        notices.clearOffer()
         notices.clearRunning()
         if (tell) notices.blockDone(cards, next.day!!, work(next, next.day))
         return next
@@ -283,8 +350,11 @@ class Engine(
 
     private fun newDay(s: AppState, date: Long) = Day(date, s.settings.newPerDay, s.settings.pace)
 
-    /** Fits the open blocks to the cards left. They keep their times unless [spreadAgain], or more are needed. */
-    private suspend fun replan(s: AppState, spreadAgain: Boolean, recount: Boolean = true, delay: Long = 0): AppState {
+    /**
+     * Fits the open blocks to the cards left. They keep their times unless [spreadAgain], or more are needed.
+     * With [adapt] they also take on the length that suits the user. Without [spreadAgain], the next one never moves.
+     */
+    private suspend fun replan(s: AppState, spreadAgain: Boolean, recount: Boolean = true, delay: Long = 0, adapt: Boolean = false): AppState {
         val t = now()
         val day = (s.day ?: return s).let { if (recount) it.counted(anki.counts(), t) else it }
         val done = day.blocks.filter { !it.status.open }
@@ -295,29 +365,56 @@ class Engine(
         }
         // A block the user has already been told about stays where it is.
         val waiting = day.open.filter { it.status.waiting }
-        val open = day.open - waiting.toSet()
+        val open = (day.open - waiting.toSet()).sortedBy { it.start }
+        val left = work.minutes - waiting.sumOf { it.minutes }
         // Auto's length holds until a full respread, so times don't jump when the total crosses an hour.
-        val length = open.firstOrNull()?.minutes?.takeIf { !spreadAgain } ?: Planner.blockMinutes(s.settings.length, work.minutes)
-        val need = Planner.blockCount(work.minutes - waiting.sumOf { it.minutes }, length)
-        if (!spreadAgain && need <= open.size && (day.leftover == 0 || need == open.size)) {
-            return s.copy(day = day.copy(blocks = done + waiting + open.sortedBy { it.start }.take(need), leftover = 0))
+        val held = open.lastOrNull()?.minutes?.takeIf { !spreadAgain }
+        val suits = if (held == null || adapt) suits(s, work, fresh = held == null) else null
+        val length = suits ?: held ?: Planner.blockMinutes(s.settings.length, work.minutes)
+        val enough = Planner.cover(open, left)
+        val fitting = !adapt || open.drop(1).all { it.minutes == length }
+        if (!spreadAgain && fitting && enough != null && (day.leftover == 0 || enough.size == open.size)) {
+            return s.copy(day = day.copy(blocks = done + waiting + enough, leftover = 0))
         }
+        val next = open.firstOrNull()?.takeIf { !spreadAgain && it.start > t && left > 0 }
+        val need = if (next != null && Planner.cover(listOf(next), left) != null) 0 else Planner.blockCount(left - (next?.minutes ?: 0), length)
         val date = day.date
         val dayStart = at(date, s.settings.dayStart)
         val dayEnd = at(date, s.settings.dayEnd)
         val justActive = done.any { it.status == BlockStatus.Done || it.status == BlockStatus.Missed || it.status == BlockStatus.Skipped } || waiting.isNotEmpty()
         val soonest = max(t + max(delay, if (justActive) Planner.GAP else MINUTE), (waiting.maxOfOrNull { it.end + Planner.GAP } ?: 0))
-        // When blocks are only added, the next one keeps its time.
-        val from = open.minOfOrNull { it.start }?.takeIf { !spreadAgain && it > t } ?: max(dayStart, soonest)
+        val from = max(dayStart, soonest)
         val quiet = s.settings.quiet.flatMap { q ->
             if (q.end > q.start) listOf(Span(at(date, q.start), at(date, q.end)))
             else listOf(Span(at(date, 0), at(date, q.end)), Span(at(date, q.start), at(date, 24 * 60)))
         }
-        val spread = Planner.spread(need, length, from, finishTime(s.settings, date, day.pace), dayEnd, quiet)
+        val hours = if (s.settings.adapt) Habits.hours(s.log) else null
+        fun place(from: Long) = Planner.spread(
+            need, length, from, finishTime(s.settings, date, day.pace), dayEnd, quiet,
+            anchor = next?.let { Span(it.start, it.end) }, weight = hours?.let { h -> { time: Long -> h(minuteOf(time)) } },
+        )
+        var spread = place(from)
+        // After a few ignored blocks, wait longer before the next, as long as the work still fits.
+        val streak = done.sortedBy { it.start }.takeLastWhile { it.status != BlockStatus.Done }.size
+        if (s.settings.adapt && next == null && streak > 1) {
+            val calm = place(max(from, t + Habits.breather(streak)))
+            if (calm.leftover <= spread.leftover && (spread.late || !calm.late)) spread = calm
+        }
         val first = newId(day)
         val fresh = spread.starts.mapIndexed { i, start -> Block(first + i, start, length) }
-        return s.copy(day = day.copy(blocks = (done + waiting + fresh).sortedBy { it.start }, leftover = spread.leftover, late = spread.late))
+        return s.copy(day = day.copy(blocks = (done + waiting + listOfNotNull(next) + fresh).sortedBy { it.start }, leftover = spread.leftover, late = spread.late))
     }
+
+    /** The length learned from finished blocks, when the user leaves it to the app. */
+    private fun suits(s: AppState, work: Work, fresh: Boolean): Int? =
+        if (!s.settings.adapt || s.settings.length != BlockLength.Auto) null
+        else Habits.length(s.log, work.minutes, if (fresh) Planner.blockMinutes(BlockLength.Auto, work.minutes) else null)
+
+    private fun minuteOf(time: Long) = Instant.ofEpochMilli(time).atZone(zone()).let { it.hour * 60 + it.minute }
+
+    private fun result(day: Day, block: Block, status: BlockStatus) = BlockResult(day.date, minuteOf(block.start), block.minutes, status)
+
+    private fun AppState.logged(result: BlockResult) = copy(log = (log + result).takeLast(KEEP_BLOCKS))
 
     fun work(s: AppState, day: Day?): Work? = day?.counts?.let { Planner.work(it, day.newTarget, s.settings.speed) }
 
@@ -349,6 +446,7 @@ class Engine(
         } else if (session != null) {
             times += session.end
             if (session.checkAt > 0) times += session.checkAt
+            if (session.sampleAt > 0) times += session.sampleAt
         } else {
             s.day?.open?.forEach {
                 times += when (it.status) {
@@ -372,6 +470,9 @@ class Engine(
         private const val SYNC_CHECK = 45_000L
         /** More cards than anyone answers in [SYNC_CHECK]: they came from a sync. */
         private const val SYNC_JUMP = 20
+        /** The same for a running block. */
+        private const val MOST_PER_MINUTE = 30
         private const val KEEP_DAYS = 60
+        private const val KEEP_BLOCKS = 200
     }
 }

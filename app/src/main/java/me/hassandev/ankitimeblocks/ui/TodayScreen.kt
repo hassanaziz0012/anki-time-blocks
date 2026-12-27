@@ -75,8 +75,10 @@ import me.hassandev.ankitimeblocks.model.Pace
 import me.hassandev.ankitimeblocks.model.Session
 import me.hassandev.ankitimeblocks.plan.Engine
 import me.hassandev.ankitimeblocks.plan.Work
+import me.hassandev.ankitimeblocks.system.button
 import me.hassandev.ankitimeblocks.system.clock
 import me.hassandev.ankitimeblocks.system.plural
+import me.hassandev.ankitimeblocks.system.text
 import me.hassandev.ankitimeblocks.system.timer
 
 @Composable
@@ -150,7 +152,7 @@ private fun Hero(state: AppState, day: Day?, work: Work?, onStart: () -> Unit, o
                     Scene.Running -> state.session?.let {
                         Timer(
                             it, onOpenAnki, onPause = { run { engine.pause() } }, onResume = { run { engine.resume() } },
-                            onMore = { run { engine.extend(5) } }, onFinish = { run { engine.finishBlock() } },
+                            onMore = { run { engine.extend(5) } }, onFinish = { run { engine.finishBlock() } }, onAccept = { run { engine.acceptOffer() } },
                         )
                     }
                     Scene.Waiting, Scene.Next -> {
@@ -213,7 +215,7 @@ private fun BigButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Timer(session: Session, onOpenAnki: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onMore: () -> Unit, onFinish: () -> Unit) {
+private fun Timer(session: Session, onOpenAnki: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onMore: () -> Unit, onFinish: () -> Unit, onAccept: () -> Unit) {
     var clock by remember(session) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(session) { while (!session.paused) { clock = System.currentTimeMillis(); delay(1000 - clock % 1000) } }
     val now = if (session.paused) session.pausedAt else clock
@@ -230,6 +232,17 @@ private fun Timer(session: Session, onOpenAnki: () -> Unit, onPause: () -> Unit,
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(timer(session.secondsLeft(now)), style = MaterialTheme.typography.displayLargeEmphasized)
             Text(if (session.paused) "paused" else "left", style = MaterialTheme.typography.titleMedium)
+        }
+    }
+    session.offer?.let { offer ->
+        Surface(Modifier.padding(top = 24.dp).fillMaxWidth(), shape = MaterialTheme.shapes.largeIncreased, color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer) {
+            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${offer.text}.", style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                Button(
+                    onAccept, modifier = Modifier.padding(top = 8.dp), shapes = ButtonDefaults.shapes(),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.tertiary, contentColor = colors.onTertiary),
+                ) { Text(offer.button) }
+            }
         }
     }
     if (session.paused) BigButton("Resume in AnkiDroid") { onResume(); onOpenAnki() } else BigButton("Open AnkiDroid", onOpenAnki)

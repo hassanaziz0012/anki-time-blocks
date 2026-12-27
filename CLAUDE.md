@@ -10,6 +10,7 @@ Plans Anki reviews as time blocks (Kotlin, Compose, Material 3 Expressive). READ
 
 ## Map (`app/src/main/java/me/hassandev/ankitimeblocks`)
 - `plan/Planner.kt`: cards to minutes to block times. Pure.
+- `plan/Habits.kt`: what past blocks say about the user (length, best hours, misses) and the offers during a block. Pure.
 - `plan/Engine.kt`: runs the day. Everything hangs off `tick()`, which is safe to call late or twice, and sets one alarm for the next event. `EngineTest` runs whole days on a fake clock; add a case there for any rule change.
 - `anki/AnkiDroid.kt`: reads counts through AnkiDroid's content provider. Never write to the collection.
 - `system/`: alarm, notifications, state file. `StartActivity` starts a block and opens AnkiDroid so that it syncs.

@@ -35,6 +35,8 @@ data class Settings(
     val learnSpeed: Boolean = true,
     /** Ask AnkiDroid to sync when a block starts, so reviews done on a computer count. */
     val syncFirst: Boolean = true,
+    /** Fit blocks to how the user studies: their length, number and times, and suggestions while one runs. */
+    val adapt: Boolean = true,
     val autoUpdate: Boolean = true,
 )
 
@@ -82,6 +84,25 @@ data class Day(
     val next get() = open.minByOrNull { it.start }
 }
 
+/** Where a running block stood [at] seconds in. [work] is its cards in seconds at the usual speed. */
+@Serializable
+data class Sample(val at: Int, val cards: Int, val work: Double)
+
+enum class OfferKind {
+    /** The cards this block was meant for are done. */
+    Target,
+    /** So are all of today's. */
+    Everything,
+    /** The last minutes went much slower than the ones before. */
+    Slowing,
+    /** Too few cards got done, and the time is almost up. */
+    More,
+}
+
+/** A change to the running block that the user can accept with one tap. [minutes] is what [OfferKind.More] adds. */
+@Serializable
+data class Offer(val kind: OfferKind, val minutes: Int = 0)
+
 @Serializable
 data class Session(
     val blockId: Int,
@@ -95,6 +116,16 @@ data class Session(
     val checkAt: Long,
     /** When the user paused; 0 while the timer runs. Resuming moves the times above along by the length of the pause. */
     val pausedAt: Long = 0,
+    /** Cards the block should clear at the usual speed; 0 if unknown. */
+    val target: Int = 0,
+    /** When to look at the count again; 0 for never. */
+    val sampleAt: Long = 0,
+    val samples: List<Sample> = emptyList(),
+    /** Cards came in faster than anyone answers them, so [samples] say nothing about the user. */
+    val jumped: Boolean = false,
+    val offer: Offer? = null,
+    /** Each kind is offered once in a block. */
+    val offered: List<OfferKind> = emptyList(),
 ) {
     val paused get() = pausedAt > 0
 
@@ -105,6 +136,21 @@ data class Session(
 @Serializable
 data class DayRecord(val date: Long, val minutes: Int = 0, val cards: Int = 0, val blocks: Int = 0)
 
+/** How one planned block went. */
+@Serializable
+data class BlockResult(
+    val date: Long,
+    /** When it started, in minutes since midnight. */
+    val minute: Int,
+    val planned: Int,
+    val status: BlockStatus,
+    val spent: Int = 0,
+    /** Speed compared to what was expected; 1 is as expected. */
+    val pace: Double = 1.0,
+    /** Speed in the second half compared to the first, if it could be measured. */
+    val fade: Double? = null,
+)
+
 @Serializable
 data class AppState(
     val settings: Settings = Settings(),
@@ -112,6 +158,7 @@ data class AppState(
     val day: Day? = null,
     val session: Session? = null,
     val history: List<DayRecord> = emptyList(),
+    val log: List<BlockResult> = emptyList(),
 )
 
 const val MINUTE = 60_000L

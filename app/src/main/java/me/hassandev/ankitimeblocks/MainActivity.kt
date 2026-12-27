@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
                     }
                     composable("settings") {
                         SettingsScreen(
-                            visits, state.settings, update, app.updater.currentVersion,
+                            visits, state.settings, state.log, update, app.updater.currentVersion,
                             canInstall = app.updater.canInstall,
                             onCheck = app.updater::checkNow,
                             onEdit = { edit -> run { app.engine.updateSettings(edit) } },

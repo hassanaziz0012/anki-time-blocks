@@ -31,10 +31,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import me.hassandev.ankitimeblocks.model.BlockLength
+import me.hassandev.ankitimeblocks.model.BlockResult
 import me.hassandev.ankitimeblocks.model.Pace
 import me.hassandev.ankitimeblocks.model.Quiet
 import me.hassandev.ankitimeblocks.model.Settings
 import me.hassandev.ankitimeblocks.model.Speed
+import me.hassandev.ankitimeblocks.plan.Habits
 import me.hassandev.ankitimeblocks.update.UpdateState
 
 /** The first and last time blocks may use, kept at least an hour apart. Midnight is a valid end. */
@@ -57,6 +59,7 @@ fun hoursRows(from: Int, to: Int, onFrom: (Int) -> Unit, onTo: (Int) -> Unit): L
 fun SettingsScreen(
     visits: Int,
     settings: Settings,
+    log: List<BlockResult>,
     update: UpdateState,
     version: String,
     canInstall: Boolean,
@@ -101,10 +104,17 @@ fun SettingsScreen(
                         RowSpec("Pace", paceText(settings.pace), below = {
                             Choice(Pace.entries, settings.pace, { it.label }, Modifier.padding(top = 8.dp)) { p -> onEdit { it.copy(pace = p) } }
                         }),
-                        RowSpec("Block length", "Auto uses 20 minutes on days with over an hour of cards, else 10.", below = {
+                        RowSpec("Block length", if (settings.adapt) "Auto picks ${Habits.SHORTEST} to ${Habits.LONGEST} minutes to suit you." else "Auto uses 20 minutes on days with over an hour of cards, else 10.", below = {
                             Choice(BlockLength.entries, settings.length, { it.label }, Modifier.padding(top = 8.dp)) { l -> onEdit { it.copy(length = l) } }
                         }),
                     ),
+                )
+
+                SectionTitle("Adapt to me")
+                Rows(
+                    listOf(
+                        RowSpec("Fit blocks to how I study", "Learns your best block length, number and times, and suggests changes during a block.", checked = settings.adapt) { onEdit { it.copy(adapt = !it.adapt) } },
+                    ) + if (settings.adapt) learned(log, settings.length) else emptyList(),
                 )
 
                 SectionTitle("Hours")
@@ -158,6 +168,25 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+/** What the app has worked out so far, or what it is waiting for. */
+@Composable
+private fun learned(log: List<BlockResult>, length: BlockLength): List<RowSpec> {
+    val suits = Habits.suits(log)
+    val best = Habits.bestTime(log)
+    val followed = Habits.followed(log)
+    return listOfNotNull(
+        if (length != BlockLength.Auto) null
+        else if (suits == null) RowSpec("Block length", "Still learning. Needs three full blocks.")
+        else RowSpec("Block length", if (Habits.longer(log) > 0) "Longer for now, because you've missed many blocks." else "What suits you best.", trailing = { Value("${minOf(suits + Habits.longer(log), Habits.LONGEST)} min") }),
+        when {
+            best != null -> RowSpec("Best time", "More blocks go around here.", trailing = { Value(timeOfDay(best)) })
+            Habits.hours(log) != null -> RowSpec("Best time", "No time of day stands out.")
+            else -> RowSpec("Best time", "Still learning. Needs 20 blocks over 7 days.")
+        },
+        followed?.let { RowSpec("Recent blocks done", trailing = { Value("${(it * 100).roundToInt()}%") }) },
+    )
 }
 
 private fun updateText(state: UpdateState, version: String) = when (state) {
