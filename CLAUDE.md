@@ -19,7 +19,7 @@ Plans Anki reviews as time blocks (Kotlin, Compose, Material 3 Expressive). READ
 
 ## Rules
 - `AppState` is saved as JSON on the phone: give new fields defaults, and don't rename or remove old ones.
-- Blocks the user can already see must not move unless they changed something or the block clashes.
+- The next block the user can see must not move unless they changed something, missed or skipped one, or it clashes. Later ones may be refitted when a block ends, never just because the app was opened.
 - UI follows the m3-expressive skill: theme colours, type and motion only.
 - Public repo: no keys, emails or card content.
 - Commits, PRs and files carry no attribution lines or model names.
