@@ -1,6 +1,6 @@
 # Anki Time Blocks
 
-An Android app that turns today's Anki cards into 10 or 20 minute blocks spread over your day, and
+An Android app that turns today's Anki cards into short blocks spread over your day, and
 notifies you when each one starts. You don't decide when to study: the notification comes, you review
 until the timer ends.
 
@@ -8,6 +8,9 @@ until the timer ends.
 - Works out the minutes from your own speed, which it learns from finished blocks.
 - Plans blocks between the hours you choose, around quiet times, to finish as early as you like
   (Relaxed, Steady or Fast).
+- Adapts to you: learns the block length (5 to 30 minutes) and the times of day that work for you, and plans
+  fewer, longer blocks if you miss many. The next block always keeps its time when a block ends on schedule.
+- Checks your cards during a block and suggests finishing early or adding a few minutes. One tap accepts it.
 - Missed a block? It reminds you once, then moves the cards into the rest of the day.
 - Pause a block from its notification or the app. After 20 minutes the block ends and the cards left are planned again.
 - Start opens AnkiDroid with a countdown in the notification shade and, on Android 16 and up, the status bar.

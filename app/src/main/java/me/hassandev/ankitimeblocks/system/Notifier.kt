@@ -14,6 +14,8 @@ import me.hassandev.ankitimeblocks.R
 import me.hassandev.ankitimeblocks.model.Block
 import me.hassandev.ankitimeblocks.model.Day
 import me.hassandev.ankitimeblocks.model.MINUTE
+import me.hassandev.ankitimeblocks.model.Offer
+import me.hassandev.ankitimeblocks.model.OfferKind
 import me.hassandev.ankitimeblocks.model.Session
 import me.hassandev.ankitimeblocks.plan.Engine
 import me.hassandev.ankitimeblocks.plan.Notices
@@ -31,6 +33,15 @@ fun Work.cards(): String = listOfNotNull(
     plural(reviews, "review").takeIf { reviews > 0 },
     plural(new, "new card").takeIf { new > 0 },
 ).joinToString(" and ")
+
+val Offer.text get() = when (kind) {
+    OfferKind.Target -> "You've done the cards for this block"
+    OfferKind.Everything -> "That's everything for today"
+    OfferKind.Slowing -> "You're slowing down. The rest can wait for a later block"
+    OfferKind.More -> "A few more minutes would finish this block's cards"
+}
+
+val Offer.button get() = if (kind == OfferKind.More) "Add $minutes min" else "Finish now"
 
 class Notifier(private val context: Context) : Notices {
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -96,6 +107,16 @@ class Notifier(private val context: Context) : Notices {
 
     override fun clearRunning() = manager.cancel(RUNNING)
 
+    /** Shows over AnkiDroid without a sound. The timer's own notification stays as it is. */
+    override fun offer(offer: Offer) = post(
+        OFFER,
+        builder(OFFERS, offer.text, "Ignore this to keep going as planned.")
+            .addAction(0, offer.button, action(ActionReceiver.ACCEPT))
+            .setTimeoutAfter(3 * MINUTE),
+    )
+
+    override fun clearOffer() = manager.cancel(OFFER)
+
     override fun blockDone(cards: Int?, day: Day, work: Work?) {
         val next = day.next
         val after = when {
@@ -148,17 +169,20 @@ class Notifier(private val context: Context) : Notices {
         private const val TIMER = "timer"
         private const val FINISHED = "finished"
         private const val UPDATES = "updates"
+        private const val OFFERS = "offers"
 
         private const val DAY = 1
         private const val BLOCK = 2
         private const val RUNNING = 3
         private const val DONE = 4
         private const val UPDATE = 5
+        private const val OFFER = 6
 
         fun createChannels(context: Context) = context.getSystemService(NotificationManager::class.java).createNotificationChannels(
             listOf(
                 NotificationChannel(BLOCKS, "Time for a block", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
                 NotificationChannel(FINISHED, "Block finished", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) },
+                NotificationChannel(OFFERS, "Suggestions during a block", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null) },
                 NotificationChannel(TIMER, "Timer", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel(PLAN, "Plan for the day", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(UPDATES, "App updates", NotificationManager.IMPORTANCE_LOW),

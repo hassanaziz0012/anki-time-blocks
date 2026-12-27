@@ -44,6 +44,8 @@ class Screenshots {
             override fun clearBlock() {}
             override fun running(session: Session) {}
             override fun clearRunning() {}
+            override fun offer(offer: Offer) {}
+            override fun clearOffer() {}
             override fun blockDone(cards: Int?, day: Day, work: Work?) {}
         },
         {},
@@ -57,6 +59,8 @@ class Screenshots {
     private val missed = block(2, -80, status = BlockStatus.Missed)
     private fun state(blocks: List<Block>, counts: Counts = this.counts, session: Session? = null, late: Boolean = false) =
         AppState(setupDone = true, day = Day(today, 20, Pace.Relaxed, blocks, counts, now, late = late), history = history, session = session)
+
+    private val learned = List(24) { BlockResult(today - it / 3, if (it % 3 == 0) 1140 else 660, 15, if (it % 3 == 1) BlockStatus.Missed else BlockStatus.Done, 15, if (it % 3 == 0) 1.3 else 0.8, if (it % 3 == 1) null else 0.9) }
 
     private fun save(name: String, content: @Composable () -> Unit) {
         val dir = System.getenv("SHOTS")
@@ -74,12 +78,14 @@ class Screenshots {
     @Test @Config(qualifiers = "+night") fun nextDark() = today("next-dark", state(listOf(done, missed, block(3, 25), block(4, 110), block(5, 200))))
     @Test fun waiting() = today("waiting", state(listOf(done, block(3, -2, status = BlockStatus.Due), block(4, 110)), late = true))
     @Test @Config(qualifiers = "+night") fun runningDark() = today("running-dark", state(listOf(done, block(3, -7, status = BlockStatus.Running), block(4, 110)), session = Session(3, now - 7 * MINUTE, now + 13 * MINUTE, 0, 0, now, 0)))
+    @Test fun offerMore() = today("offer-more", state(listOf(done, block(3, -17, status = BlockStatus.Running), block(4, 110)), session = Session(3, now - 17 * MINUTE, now + 3 * MINUTE, 0, 0, now, 0, offer = Offer(OfferKind.More, 5))))
+    @Test @Config(qualifiers = "+w320dp-night", fontScale = 1.5f) fun offerFinishNarrow() = today("offer-finish-narrow", state(listOf(done, block(3, -12, status = BlockStatus.Running), block(4, 110)), session = Session(3, now - 12 * MINUTE, now + 8 * MINUTE, 0, 0, now, 0, offer = Offer(OfferKind.Slowing))))
     @Test fun paused() = today("paused", state(listOf(done, block(3, -7, status = BlockStatus.Running), block(4, 110)), session = Session(3, now - 7 * MINUTE, now + 13 * MINUTE, 0, 0, now, 0, pausedAt = now - MINUTE)))
     @Test @Config(qualifiers = "+w320dp", fontScale = 1.5f) fun pausedNarrow() = today("paused-narrow", state(listOf(done, block(3, -7, status = BlockStatus.Running), block(4, 110)), session = Session(3, now - 7 * MINUTE, now + 13 * MINUTE, 0, 0, now, 0, pausedAt = now - MINUTE)))
     @Test fun finished() = today("done", state(listOf(done), Counts(0, 0, 34, 290, 20)))
     @Test fun noAccess() = today("no-access", AppState(setupDone = true, day = Day(today, 20, Pace.Relaxed)), AnkiAccess.NoPermission)
     @Test fun setup() = save("setup") { SetupScreen(1, AnkiAccess.NoPermission, Settings()) {} }
     @Test fun setupReady() = save("setup-ready") { SetupScreen(1, AnkiAccess.Ready, Settings()) {} }
-    @Test fun settings() = save("settings") { SettingsScreen(1, Settings(quiet = listOf(Quiet(780, 840))), UpdateState.Downloading("0.2.0", 0.4f), "0.1.0", false, {}, {}, {}) }
+    @Test fun settings() = save("settings") { SettingsScreen(1, Settings(quiet = listOf(Quiet(780, 840))), learned, UpdateState.Downloading("0.2.0", 0.4f), "0.1.0", false, {}, {}, {}) }
     @Test @Config(qualifiers = "+w320dp", fontScale = 1.5f) fun narrowLargeText() = today("next-narrow", state(listOf(done, block(3, 25))))
 }

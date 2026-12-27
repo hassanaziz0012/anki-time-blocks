@@ -46,6 +46,7 @@ class ActionReceiver : BroadcastReceiver() {
                 PAUSE -> engine.pause()
                 RESUME -> engine.resume()
                 FINISH -> engine.finishBlock()
+                ACCEPT -> engine.acceptOffer()
                 OFF -> { Notifier(context).clearDay(); engine.setDayOff(true) }
             }
         }
@@ -58,6 +59,7 @@ class ActionReceiver : BroadcastReceiver() {
         const val PAUSE = "pause"
         const val RESUME = "resume"
         const val FINISH = "finish"
+        const val ACCEPT = "accept"
         const val OFF = "off"
     }
 }

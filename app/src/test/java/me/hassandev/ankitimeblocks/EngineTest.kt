@@ -43,6 +43,8 @@ class EngineTest {
         override fun clearBlock() {}
         override fun running(session: Session) { log += if (session.paused) "paused" else "running" }
         override fun clearRunning() {}
+        override fun offer(offer: Offer) { log += "offer ${offer.kind}" }
+        override fun clearOffer() {}
         override fun blockDone(cards: Int?, day: Day, work: Work?) { log += "done $cards" }
     }
     private fun engine() = Engine(store, anki, notices, { alarm = it }, { clock }, { zone })
@@ -92,7 +94,8 @@ class EngineTest {
         assertTrue(day.leftover > 0)
         assertTrue(day.blocks.all { it.end <= time(23) })
         runUntil(time(10, 50, day = 6))
-        assertEquals(4, day.open.size)
+        // Blocks nobody turns up for become fewer and longer.
+        assertEquals(listOf(30, 30, 30), day.open.map { it.minutes })
         assertEquals(2, log.count { it == "plan" })
     }
 
@@ -243,5 +246,97 @@ class EngineTest {
     @Test fun lateNightBelongsToTheDayBefore() {
         assertEquals(e.dateOf(time(22)), e.dateOf(time(1, 30, day = 6)))
         assertEquals(e.dateOf(time(22)) + 1, e.dateOf(time(5, 0, day = 6)))
+    }
+
+    /** Starts the next block and answers [perMinute] cards in each of its minutes, until the block or [minutes] end. */
+    private suspend fun study(minutes: Int = 60, perMinute: (Int) -> Int) {
+        runUntil(day.next!!.start); e.startBlock()
+        val id = e.state.value.session!!.blockId
+        for (m in 0 until minutes) {
+            if (e.state.value.session?.blockId != id) return
+            val end = e.state.value.session!!.end
+            val next = minOf(clock + MINUTE, end)
+            // Cards are answered before the minute's count.
+            review(perMinute(m)); runUntil(next)
+        }
+    }
+
+    private fun result(date: Long, status: BlockStatus = BlockStatus.Done, spent: Int = 20, fade: Double? = 1.0, minute: Int = 660, pace: Double = 1.0) =
+        BlockResult(date, minute, 20, status, spent, pace, fade)
+
+    @Test fun offersToFinishOnceTheBlocksCardsAreDone() = runBlocking {
+        setUp(); study(minutes = 15) { 8 }
+        // 300 reviews and 20 new cards in 70 minutes: 91 cards for 20 minutes.
+        assertEquals(1, log.count { it == "offer Target" })
+        val next = day.open.filter { it.status == BlockStatus.Planned }.minBy { it.start }
+        e.acceptOffer()
+        assertNull(e.state.value.session)
+        assertEquals(15, day.blocks.first { it.status == BlockStatus.Done }.minutes)
+        assertEquals(next, day.next)
+        assertNull("cutting it short was the app's idea", e.state.value.log.single().fade)
+    }
+
+    @Test fun offersMoreTimeToWhoIsBehind() = runBlocking {
+        setUp(); study(minutes = 18) { 2 }
+        assertEquals("offer More", log.last())
+        e.acceptOffer()
+        assertEquals(time(11, 30), e.state.value.session!!.end)
+        assertNull(e.state.value.session!!.offer)
+        e.acceptOffer()
+        assertEquals(time(11, 30), e.state.value.session!!.end)
+    }
+
+    @Test fun offersToStopWhenTheUserSlowsDown() = runBlocking {
+        setUp(); study(minutes = 12) { if (it < 8) 5 else 1 }
+        assertEquals(1, log.count { it == "offer Slowing" })
+    }
+
+    @Test fun makesNoOffersWhenAllGoesWellOrNobodyAnswersOrItIsOff() = runBlocking {
+        setUp(); study { 5 }
+        study { 0 }
+        e.updateSettings { it.copy(adapt = false) }
+        study { 2 }
+        assertTrue(log.none { it.startsWith("offer") })
+    }
+
+    @Test fun blocksGetShorterForWhoFadesAndTheNextOneStays() = runBlocking {
+        setUp()
+        val today = day.date
+        saved = e.state.value.copy(log = List(5) { result(today - 1, fade = 0.4) }); e = engine()
+        val next = day.open[1]
+        study { if (it < 10) 5 else 3 }
+        assertEquals(next, day.next)
+        val later = day.open.drop(1)
+        assertTrue(later.isNotEmpty() && later.all { it.minutes == 15 && it.start >= next.end + 10 * MINUTE })
+        // Opening the app doesn't undo it, or drop blocks.
+        val before = day.open
+        repeat(3) { clock += MINUTE; e.refresh() }
+        assertEquals(before, day.open)
+    }
+
+    @Test fun aLengthTheUserChoseStays() = runBlocking {
+        saved = AppState(log = List(6) { result(1, fade = 0.4) }); e = engine()
+        setUp { it.copy(length = BlockLength.Twenty) }
+        assertTrue(day.open.all { it.minutes == 20 })
+        e.updateSettings { it.copy(length = BlockLength.Auto) }
+        assertTrue(day.open.all { it.minutes == 15 })
+        e.updateSettings { it.copy(adapt = false) }
+        assertTrue(day.open.all { it.minutes == 20 })
+    }
+
+    @Test fun repeatedMissesLeaveLongerBreaks() = runBlocking {
+        setUp()
+        val starts = mutableListOf<Long>()
+        runUntil(time(15))
+        day.blocks.filter { it.status == BlockStatus.Missed }.zipWithNext { a, b -> starts += (b.start - a.start) / MINUTE }
+        // 20 minutes until a block counts as missed, then the break.
+        assertEquals(listOf(30L, 40L, 60L), starts.take(3))
+    }
+
+    @Test fun moreBlocksGoWhereTheyWork() = runBlocking {
+        saved = AppState(log = List(30) { result(it / 3L, if (it % 3 == 0) BlockStatus.Done else BlockStatus.Missed, minute = if (it % 3 == 0) 20 * 60 else 12 * 60, fade = null) }); e = engine()
+        setUp { it.copy(length = BlockLength.Ten) }
+        val (early, late) = day.open.partition { it.start < time(17) }
+        assertTrue("${early.size} early, ${late.size} late", late.size > early.size)
     }
 }

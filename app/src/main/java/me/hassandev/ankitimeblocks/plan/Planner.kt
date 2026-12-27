@@ -3,7 +3,9 @@ package me.hassandev.ankitimeblocks.plan
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
 import me.hassandev.ankitimeblocks.anki.Counts
+import me.hassandev.ankitimeblocks.model.Block
 import me.hassandev.ankitimeblocks.model.BlockLength
 import me.hassandev.ankitimeblocks.model.MINUTE
 import me.hassandev.ankitimeblocks.model.Speed
@@ -22,6 +24,8 @@ object Planner {
     /** The least break between two blocks. */
     const val GAP = 10 * MINUTE
     private const val STEP = 5 * MINUTE
+    /** The share of a block that may stay undone without adding another. */
+    private const val SLACK = 0.15
 
     fun work(counts: Counts, newTarget: Int, speed: Speed): Work {
         val new = min(max(0, newTarget - counts.introducedToday), counts.new)
@@ -33,7 +37,18 @@ object Planner {
 
     /** Rounds up, but doesn't add a block for the last couple of minutes. */
     fun blockCount(workMinutes: Double, blockMinutes: Int): Int =
-        if (workMinutes <= 0) 0 else max(1, ceil(workMinutes / blockMinutes - 0.15).toInt())
+        if (workMinutes <= 0) 0 else max(1, ceil(workMinutes / blockMinutes - SLACK).toInt())
+
+    /** As many of [blocks] as the work needs, by the rule of [blockCount], or null if they aren't enough. */
+    fun cover(blocks: List<Block>, workMinutes: Double): List<Block>? {
+        var left = workMinutes
+        if (left <= 0) return emptyList()
+        blocks.forEachIndexed { i, block ->
+            left -= block.minutes
+            if (left <= SLACK * block.minutes) return blocks.take(i + 1)
+        }
+        return null
+    }
 
     /** [from]..[to] minus the [quiet] times. */
     fun free(from: Long, to: Long, quiet: List<Span>): List<Span> {
@@ -50,29 +65,68 @@ object Planner {
 
     /**
      * Spreads [count] blocks evenly between [from] and [finish]. If they don't fit it uses the time up to
-     * [dayEnd] as well, and if they still don't, as many as fit.
+     * [dayEnd] as well, and if they still don't, as many as fit. The blocks come after [anchor], one that stays
+     * where it is, and are spaced as if it were the first. With [weight], better times get more blocks.
      */
-    fun spread(count: Int, minutes: Int, from: Long, finish: Long, dayEnd: Long, quiet: List<Span>): Spread {
+    fun spread(
+        count: Int, minutes: Int, from: Long, finish: Long, dayEnd: Long, quiet: List<Span>,
+        anchor: Span? = null, weight: ((Long) -> Double)? = null,
+    ): Spread {
         if (count <= 0) return Spread(emptyList(), minutes, 0, false)
         val len = minutes * MINUTE
-        val start = -Math.floorDiv(-from, STEP) * STEP
+        val start = -Math.floorDiv(-(if (anchor == null) from else max(from, anchor.end + GAP)), STEP) * STEP
         val early = free(start, min(finish, dayEnd), quiet)
-        val fits = early.sumOf { capacity(it, len) } >= count
+        val fits = latest(early, len, count).size == count
+        val end = if (fits) min(finish, dayEnd) else dayEnd
         val spans = if (fits) early else free(start, dayEnd, quiet)
-        val n = min(count, spans.sumOf { capacity(it, len) })
-        // Each block goes to the span where blocks are still furthest apart.
-        val per = IntArray(spans.size)
-        repeat(n) {
-            val i = spans.indices.filter { per[it] < capacity(spans[it], len) }.maxBy { spans[it].length / (per[it] + 1) }
-            per[i]++
+        val latest = latest(spans, len, count)
+        val n = latest.size
+        if (n == 0) return Spread(emptyList(), minutes, count * minutes, false)
+        if (n == 1 && anchor == null && weight != null) {
+            val best = spans.flatMap { s -> (s.start..s.end - len step STEP).toList() }.maxBy { weight(it + len / 2) }
+            return Spread(listOf(best), minutes, (count - 1) * minutes, !fits)
         }
-        val starts = spans.flatMapIndexed { i, s -> List(per[i]) { k -> s.start + s.length * k / per[i] / STEP * STEP } }
-        return Spread(starts, minutes, (count - n) * minutes, !fits && n > 0)
+        val slices = free(anchor?.start ?: start, end, quiet).flatMap { s ->
+            (s.start until s.end step STEP).map { Span(it, min(it + STEP, s.end)) }
+        }
+        val sizes = slices.map { it.length * (weight?.invoke(it.start) ?: 1.0) }
+        val total = sizes.sum()
+        val starts = mutableListOf<Long>()
+        var slice = 0
+        var passed = 0.0
+        repeat(n) { k ->
+            val share = when {
+                anchor != null -> (k + 1.0) / (n + 1)
+                // Evenly spaced blocks begin right away, but a bad hour needn't have one.
+                weight != null -> (k + 0.5) / n
+                else -> k / n.toDouble()
+            }
+            while (slice < slices.lastIndex && passed + sizes[slice] <= total * share + 1e-3) passed += sizes[slice++]
+            val into = ((total * share - passed) / sizes[slice]).coerceIn(0.0, 1.0) * slices[slice].length
+            val wanted = slices[slice].start + into.roundToLong() / STEP * STEP
+            val soonest = starts.lastOrNull()?.let { it + len + GAP } ?: start
+            starts += min(fit(spans, max(wanted, soonest), len) ?: latest[k], latest[k])
+        }
+        return Spread(starts, minutes, (count - n) * minutes, !fits)
     }
 
-    private fun capacity(span: Span, len: Long): Int = when {
-        span.length < len -> 0
-        else -> max(1, (span.length / (len + GAP)).toInt())
+    /** The latest times that up to [count] blocks can start with a break between them, in order. */
+    private fun latest(spans: List<Span>, len: Long, count: Int): List<Long> {
+        val out = ArrayDeque<Long>()
+        var limit = Long.MAX_VALUE
+        for (span in spans.asReversed()) while (out.size < count) {
+            val room = min(limit, span.end) - len - span.start
+            if (room < 0) break
+            out.addFirst(span.start + room / STEP * STEP)
+            limit = out.first() - GAP
+        }
+        return out
+    }
+
+    /** The first start at or after [at] that leaves room for a block. */
+    private fun fit(spans: List<Span>, at: Long, len: Long): Long? = spans.firstNotNullOfOrNull { s ->
+        val start = s.start - Math.floorDiv(-max(0, at - s.start), STEP) * STEP
+        start.takeIf { it + len <= s.end }
     }
 
     /** Moves the speed a quarter of the way towards what a block of [minutes] just showed. */
