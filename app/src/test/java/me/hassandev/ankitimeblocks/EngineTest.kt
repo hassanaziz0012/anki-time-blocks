@@ -167,6 +167,56 @@ class EngineTest {
         assertEquals(4, day.open.size)
     }
 
+    /** Three blocks of 10 minutes, 21:30, 22:00 and 22:30, seen at 21:17. */
+    private fun evening() {
+        clock = time(21, 17); counts = Counts(learn = 0, review = 150, new = 0)
+        setUp { it.copy(dayStart = 21 * 60 + 30) }
+        assertEquals(listOf(time(21, 30), time(22), time(22, 30)), day.open.map { it.start })
+    }
+
+    private fun assertSkippedTimesAreClear() {
+        val skipped = day.blocks.filter { it.status == BlockStatus.Skipped }
+        assertTrue("${day.blocks}", day.open.none { b -> skipped.any { b.start < it.end && b.end > it.start } })
+    }
+
+    @Test fun aSkippedTimeStaysClear() = runBlocking {
+        evening(); e.skip(day.next!!.id)
+        // The next block keeps its time, and the skipped one's cards come after it.
+        assertEquals(time(22), day.next!!.start)
+        assertEquals(3, day.open.size)
+        assertSkippedTimesAreClear()
+        e.skip(day.next!!.id)
+        assertTrue(day.next!!.start > time(22))
+        assertSkippedTimesAreClear()
+        // Nor does it come back when the app is opened or the rest is planned again.
+        e.refresh(); assertSkippedTimesAreClear()
+        e.adjustToday(pace = Pace.Fast); assertSkippedTimesAreClear()
+        e.setDayOff(true); e.setDayOff(false); assertSkippedTimesAreClear()
+        runUntil(time(23)); assertSkippedTimesAreClear()
+    }
+
+    @Test fun skippingALaterBlockLeavesTheNextOneAlone() = runBlocking {
+        evening(); val next = day.next
+        e.skip(day.open[1].id)
+        assertEquals(next, day.next)
+        assertEquals(3, day.open.size)
+        assertSkippedTimesAreClear()
+    }
+
+    @Test fun theOnlyBlockMovesToLaterUntilTheDayIsFull() = runBlocking {
+        evening(); counts = counts!!.copy(review = 50); e.refresh()
+        var last = day.open.single()
+        while (true) {
+            e.skip(last.id); assertSkippedTimesAreClear()
+            val next = day.open.singleOrNull() ?: break
+            assertTrue(next.start >= last.end + 10 * MINUTE)
+            last = next
+        }
+        assertEquals(10, day.leftover)
+        e.refresh(); e.tick()
+        assertTrue(day.open.isEmpty())
+    }
+
     @Test fun aRestartedPhoneCatchesUp() = runBlocking {
         setUp(); runUntil(time(11)); e.startBlock()
         clock = time(15); e = engine(); e.tick()

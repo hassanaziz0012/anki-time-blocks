@@ -209,14 +209,16 @@ class Engine(
         if (clash) replan(next, spreadAgain = true, delay = minutes * MINUTE) else next
     }
 
-    /** Drops a block; its cards move into the others. */
+    /** Drops a block; its cards move to later. Its time stays clear for the rest of the day. */
     suspend fun skip(id: Int? = null) = change { s ->
         val day = s.day ?: return@change s
         val block = day.open.firstOrNull { if (id != null) it.id == id else it.status.waiting } ?: return@change s
         if (block.status.waiting) notices.clearBlock()
         val next = s.copy(day = day.with(block.copy(status = BlockStatus.Skipped)))
-        // Dropping one ahead of time is planning, not a habit.
-        replan(if (block.status.waiting) next.logged(result(day, block, BlockStatus.Skipped)) else next, spreadAgain = true)
+        val after = block.end + Planner.GAP
+        if (block.status.waiting) replan(next.logged(result(day, block, BlockStatus.Skipped)), spreadAgain = true, after = after)
+        // Dropping one ahead of time is planning, not a habit, and no reason to move the next one.
+        else replan(next, spreadAgain = false, after = after)
     }
 
     // ---- The clock ----
@@ -353,8 +355,10 @@ class Engine(
     /**
      * Fits the open blocks to the cards left. They keep their times unless [spreadAgain], or more are needed.
      * With [adapt] they also take on the length that suits the user. Without [spreadAgain], the next one never moves.
+     * If none is left to come, the first new one waits until [after], as long as no work is lost by it.
+     * Times the user skipped stay free.
      */
-    private suspend fun replan(s: AppState, spreadAgain: Boolean, recount: Boolean = true, delay: Long = 0, adapt: Boolean = false): AppState {
+    private suspend fun replan(s: AppState, spreadAgain: Boolean, recount: Boolean = true, delay: Long = 0, adapt: Boolean = false, after: Long = 0): AppState {
         val t = now()
         val day = (s.day ?: return s).let { if (recount) it.counted(anki.counts(), t) else it }
         val done = day.blocks.filter { !it.status.open }
@@ -387,17 +391,18 @@ class Engine(
         val quiet = s.settings.quiet.flatMap { q ->
             if (q.end > q.start) listOf(Span(at(date, q.start), at(date, q.end)))
             else listOf(Span(at(date, 0), at(date, q.end)), Span(at(date, q.start), at(date, 24 * 60)))
-        }
+        } + done.filter { it.status == BlockStatus.Skipped }.map { Span(it.start, it.end + Planner.GAP) }
         val hours = if (s.settings.adapt) Habits.hours(s.log) else null
         fun place(from: Long) = Planner.spread(
             need, length, from, finishTime(s.settings, date, day.pace), dayEnd, quiet,
             anchor = next?.let { Span(it.start, it.end) }, weight = hours?.let { h -> { time: Long -> h(minuteOf(time)) } },
         )
-        var spread = place(from)
+        val begin = if (next == null && after > from && place(after).leftover <= place(from).leftover) after else from
+        var spread = place(begin)
         // After a few ignored blocks, wait longer before the next, as long as the work still fits.
         val streak = done.sortedBy { it.start }.takeLastWhile { it.status != BlockStatus.Done }.size
         if (s.settings.adapt && next == null && streak > 1) {
-            val calm = place(max(from, t + Habits.breather(streak)))
+            val calm = place(max(begin, t + Habits.breather(streak)))
             if (calm.leftover <= spread.leftover && (spread.late || !calm.late)) spread = calm
         }
         val first = newId(day)
